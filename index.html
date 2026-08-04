@@ -314,6 +314,41 @@
       font-weight:900;
       margin:16px 0;
     }
+    .answer-options{
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:12px;
+      margin:16px 0 10px;
+    }
+    .answer-choice{
+      border:2px solid #cbd5e1;
+      border-radius:14px;
+      padding:14px 12px;
+      background:#f8fafc;
+      color:#0f172a;
+      font-size:20px;
+      font-weight:900;
+      transition:.15s ease;
+    }
+    .answer-choice:hover:not(:disabled){
+      border-color:#2563eb;
+      background:#eff6ff;
+      transform:translateY(-2px);
+    }
+    .answer-choice:disabled{
+      cursor:not-allowed;
+      opacity:.72;
+    }
+    .answer-choice.correct{
+      border-color:#16a34a;
+      background:#dcfce7;
+      color:#166534;
+    }
+    .answer-choice.wrong{
+      border-color:#dc2626;
+      background:#fee2e2;
+      color:#991b1b;
+    }
     .feedback{
       min-height:24px;
       font-weight:800;
@@ -384,6 +419,7 @@
       .center{font-size:15px}
       .table{min-height:300px;padding:16px}
       .color-options{grid-template-columns:repeat(2,1fr)}
+      .answer-options{grid-template-columns:1fr}
     }
   </style>
 </head>
@@ -424,13 +460,7 @@
       <button id="startBtn" class="primary">Mulai Permainan</button>
     </div>
 
-    <div class="rules">
-      <strong>Aturan singkat:</strong> pilih kartu dengan warna atau jenis operasi yang sama dengan kartu di meja.
-      Kartu FPB/KPK hanya dapat dibuang setelah jawaban benar. Jawaban salah atau waktu habis membuat pemain
-      mengambil satu kartu dan kehilangan giliran. Jika kartu +2 dimainkan, pemain berikutnya wajib menumpuk kartu
-      +2 miliknya. Pemain pertama yang tidak memiliki +2 mengambil seluruh jumlah penalti yang terkumpul dan kehilangan giliran.
-      Pemain pertama yang menghabiskan kartu menjadi pemenang.
-    </div>
+    
   </div>
 </section>
 
@@ -479,10 +509,9 @@
     <div id="timerBox" class="timer-box">⏱️ <span id="timerText">30</span> detik</div>
     <div class="timer-track"><div id="timerBar" class="timer-bar"></div></div>
     <div id="questionText" class="question"></div>
-    <input id="answerInput" type="number" inputmode="numeric" placeholder="Masukkan jawaban" />
+    <div id="answerOptions" class="answer-options"></div>
     <div id="feedback" class="feedback"></div>
-    <button id="submitAnswerBtn" class="primary">Periksa Jawaban</button>
-    <button id="cancelQuestionBtn" class="secondary" style="margin-left:8px">Batal</button>
+   
   </div>
 </div>
 
@@ -548,9 +577,8 @@
   const questionOverlay = el("questionOverlay");
   const colorOverlay = el("colorOverlay");
   const winnerOverlay = el("winnerOverlay");
-  const answerInput = el("answerInput");
+  const answerOptions = el("answerOptions");
   const feedback = el("feedback");
-  const submitAnswerBtn = el("submitAnswerBtn");
   const timerBox = el("timerBox");
   const timerText = el("timerText");
   const timerBar = el("timerBar");
@@ -566,6 +594,59 @@
 
   function rand(min,max){
     return Math.floor(Math.random()*(max-min+1))+min;
+  }
+
+  function makeAnswerChoices(card){
+    const correct = card.answer;
+    const choices = new Set([correct]);
+    const smaller = Math.min(card.a,card.b);
+    const larger = Math.max(card.a,card.b);
+    const commonFactor = gcd(card.a,card.b);
+
+    const candidates = card.operation === "FPB"
+      ? [
+          commonFactor + 1,
+          Math.max(1,commonFactor - 1),
+          commonFactor * 2,
+          smaller,
+          Math.max(1,Math.floor(smaller / 2)),
+          Math.max(1,Math.abs(card.a-card.b))
+        ]
+      : [
+          correct + commonFactor,
+          Math.max(1,correct - commonFactor),
+          correct + larger,
+          Math.max(1,correct - larger),
+          Number.isInteger(correct / 2) ? correct / 2 : correct + 2,
+          larger
+        ];
+
+    shuffle(candidates).forEach(value => {
+      if(Number.isInteger(value) && value > 0) choices.add(value);
+    });
+
+    let spread = Math.max(1,commonFactor);
+    while(choices.size < 4){
+      choices.add(correct + spread);
+      if(choices.size < 4 && correct - spread > 0){
+        choices.add(correct - spread);
+      }
+      spread += Math.max(1,commonFactor);
+    }
+
+    return shuffle([...choices].slice(0,4));
+  }
+
+  function renderAnswerChoices(card){
+    answerOptions.innerHTML = "";
+    makeAnswerChoices(card).forEach(value => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "answer-choice";
+      button.textContent = value;
+      button.addEventListener("click",() => checkAnswer(value,button));
+      answerOptions.appendChild(button);
+    });
   }
 
   function getRange(){
@@ -825,15 +906,12 @@
 
     if(card.type === "math"){
       el("questionText").textContent = `${card.operation} dari ${card.a} dan ${card.b} adalah ...`;
-      answerInput.value = "";
       feedback.textContent = "";
       feedback.className = "feedback";
-      answerInput.disabled = false;
-      submitAnswerBtn.disabled = false;
       state.questionLocked = false;
+      renderAnswerChoices(card);
       questionOverlay.classList.remove("hidden");
       startQuestionTimer();
-      setTimeout(() => answerInput.focus(),100);
     }else{
       playSelectedCard();
     }
@@ -876,8 +954,9 @@
 
   function lockQuestion(){
     state.questionLocked = true;
-    answerInput.disabled = true;
-    submitAnswerBtn.disabled = true;
+    answerOptions.querySelectorAll(".answer-choice").forEach(button => {
+      button.disabled = true;
+    });
     clearQuestionTimer();
   }
 
@@ -896,26 +975,25 @@
     },900);
   }
 
-  function checkAnswer(){
+  function checkAnswer(value,selectedButton){
     if(state.questionLocked || !state.pendingCard) return;
-
-    const value = Number(answerInput.value);
-    if(answerInput.value.trim() === ""){
-      feedback.textContent = "Masukkan jawaban terlebih dahulu.";
-      feedback.className = "feedback bad";
-      return;
-    }
 
     lockQuestion();
 
+    const correctButton = [...answerOptions.querySelectorAll(".answer-choice")]
+      .find(button => Number(button.textContent) === state.pendingCard.answer);
+
     if(value === state.pendingCard.answer){
+      selectedButton.classList.add("correct");
       feedback.textContent = "Benar!";
       feedback.className = "feedback good";
       setTimeout(() => {
         questionOverlay.classList.add("hidden");
         playSelectedCard();
-      },350);
+      },450);
     }else{
+      selectedButton.classList.add("wrong");
+      if(correctButton) correctButton.classList.add("correct");
       feedback.textContent = "Belum tepat. Ambil 1 kartu dan giliran berakhir.";
       feedback.className = "feedback bad";
       currentPlayer().hand.push(drawFromDeck());
@@ -923,7 +1001,7 @@
       setTimeout(() => {
         questionOverlay.classList.add("hidden");
         endTurn("Jawaban salah. Pemain mengambil 1 kartu.");
-      },900);
+      },1100);
     }
   }
 
@@ -1108,8 +1186,6 @@
     state.pendingDraw = 0;
     state.pendingCard = null;
     state.selectedCardIndex = null;
-    answerInput.disabled = false;
-    submitAnswerBtn.disabled = false;
     winnerOverlay.classList.add("hidden");
     questionOverlay.classList.add("hidden");
     colorOverlay.classList.add("hidden");
@@ -1122,19 +1198,6 @@
   mode.addEventListener("change",renderPlayerInputs);
   el("startBtn").addEventListener("click",startGame);
   el("readyBtn").addEventListener("click",ready);
-  submitAnswerBtn.addEventListener("click",checkAnswer);
-  answerInput.addEventListener("keydown",e => {
-    if(e.key === "Enter") checkAnswer();
-  });
-  el("cancelQuestionBtn").addEventListener("click",() => {
-    if(state.questionLocked) return;
-    clearQuestionTimer();
-    questionOverlay.classList.add("hidden");
-    state.pendingCard = null;
-    state.selectedCardIndex = null;
-    feedback.textContent = "";
-    setStatus("Pemilihan kartu dibatalkan. Silakan pilih kartu lain.");
-  });
   document.querySelectorAll(".color-choice").forEach(btn => {
     btn.addEventListener("click",() => chooseColor(btn.dataset.color));
   });
